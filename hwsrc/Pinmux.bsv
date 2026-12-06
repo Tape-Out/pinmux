@@ -7,6 +7,7 @@ import PinmuxRegs::*;
 // 本包不认识任何总线：对外只给中立的 RegIf，接哪种总线由 wrap 或装配决定。
 typedef struct {
   Bool padctl;
+  Bool lock;
 } PinmuxCfg;
 
 // 焊盘那一侧的控制线，字段名照 ICS55 的 PBMUX 单元来，装配时直接对上。
@@ -43,10 +44,34 @@ endinterface
 
 module mkPinmux#(PinmuxCfg cfg)(PinmuxIfc#(aw, dw, pins, funcs))
     provisos (Mul#(TDiv#(dw, 8), 8, dw), Add#(_a, 12, aw), Add#(_b, 4, dw),
-              Add#(_c, 1, dw), Add#(_d, 2, dw));
+              Add#(_c, 1, dw), Add#(_d, 2, dw), Add#(_e, 32, dw));
+
+  function Reg#(t) roReg(t init) = interface Reg;
+    method t _read = init;
+    method Action _write(t _) = noAction;
+  endinterface;
 
   PinmuxRegsIfc#(aw, dw, pins, funcs) r <- mkPinmuxRegs(
-      PinmuxRegsCfg { padctl: cfg.padctl });
+      PinmuxRegsCfg { padctl: cfg.padctl, lock: cfg.lock });
+
+  Reg#(Bool) locked     = roReg(False);
+  Reg#(Bool) permLocked = roReg(False);
+  if (cfg.lock) begin
+    locked     <- mkReg(False);
+    permLocked <- mkReg(False);
+    rule drive_lock_sts;
+      r.lock_sts_locked_in(pack(locked));
+      r.lock_sts_perm_in(pack(permLocked));
+    endrule
+  end
+
+  Bit#(8) p8 = fromInteger(valueOf(pins));
+  Bit#(8) f8 = fromInteger(valueOf(funcs));
+  rule drive_id;
+    r.arch_id_in(32'h0600_0003);
+    r.cap_in({ p8, f8, 14'h0, pack(cfg.lock), pack(cfg.padctl) });
+    r.version_in(32'h0001_0000);
+  endrule
 
   Wire#(Bit#(TMul#(pins, funcs))) fo  <- mkBypassWire;
   Wire#(Bit#(TMul#(pins, funcs))) foe <- mkBypassWire;
@@ -72,7 +97,42 @@ module mkPinmux#(PinmuxCfg cfg)(PinmuxIfc#(aw, dw, pins, funcs))
   Bit#(pins) puReg = pack(r.pad_pu);
   Bit#(pins) pdReg = pack(r.pad_pd);
 
-  interface regs = r.regs;
+  Bit#(32) keyLock   = 32'h5049_4E4C; // "PINL"
+  Bit#(32) keyUnlock = 32'h5049_4E55; // "PINU"
+  Bit#(32) keyPerm   = 32'h5049_4E50; // "PINP"
+
+  interface RegIf regs;
+    method ActionValue#(RegRsp#(dw)) access(RegReq#(aw, dw) req);
+      Bit#(12) a = truncate(req.addr);
+      if (cfg.lock && req.write && a == 12'h800) begin
+        Bit#(32) kd = truncate(req.wdata);
+        if (kd == keyLock) begin
+          locked <= True;
+          return RegRsp { rdata: 0, err: False };
+        end else if (kd == keyPerm) begin
+          locked <= True;
+          permLocked <= True;
+          return RegRsp { rdata: 0, err: False };
+        end else if (kd == keyUnlock) begin
+          if (permLocked) begin
+            return RegRsp { rdata: 0, err: True };
+          end else begin
+            locked <= False;
+            return RegRsp { rdata: 0, err: False };
+          end
+        end else begin
+          return RegRsp { rdata: 0, err: True };
+        end
+      end else if (cfg.lock && req.write && locked && a < 12'h800) begin
+        return RegRsp { rdata: 0, err: True };
+      end else if (cfg.lock && !req.write && a == 12'h804) begin
+        return RegRsp { rdata: zeroExtend({ pack(permLocked), pack(locked) }), err: False };
+      end else begin
+        let rsp <- r.regs.access(req);
+        return rsp;
+      end
+    endmethod
+  endinterface
   interface PinmuxPins pins_if;
     method Action func_o(Bit#(TMul#(pins, funcs)) v);  fo._write(v);  endmethod
     method Action func_oe(Bit#(TMul#(pins, funcs)) v); foe._write(v); endmethod

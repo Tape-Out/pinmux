@@ -23,3 +23,31 @@ regs:
       - { name: ds, bits: "5:4", sw: rw, hw: r, reset: 0 }
       # IE 为低时单元送回核的恒为 0。复位全开，与原来集成时把 IE 接高一致
       - { name: ie, bits: "6:6", sw: rw, hw: r, reset: 1 }
+  - name: lock_key
+    offset: 0x800
+    desc: write lock key (PINL=lock, PINU=unlock, PINP=permanent lock)
+    feature: lock
+    fields:
+      - { name: key, bits: "31:0", sw: w, hw: r, reset: 0 }
+  - name: lock_sts
+    offset: 0x804
+    desc: write lock status
+    feature: lock
+    fields:
+      - { name: locked, bits: "0:0", sw: r, hw: w, reset: 0 }
+      - { name: perm, bits: "1:1", sw: r, hw: w, reset: 0 }
+  - name: arch_id
+    offset: 0xFF4
+    desc: architecture identifier
+    fields:
+      - { name: val, bits: "31:0", sw: r, hw: w, reset: 0 }
+  - name: cap
+    offset: 0xFF8
+    desc: hardware capability mask
+    fields:
+      - { name: val, bits: "31:0", sw: r, hw: w, reset: 0 }
+  - name: version
+    offset: 0xFFC
+    desc: IP revision identifier
+    fields:
+      - { name: val, bits: "31:0", sw: r, hw: w, reset: 0 }

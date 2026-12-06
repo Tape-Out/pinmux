@@ -1,6 +1,6 @@
 name: pinmux
 version: 0.1.0
-spec: '0.1'
+spec: '0.3'
 kind: ip
 lang: bsv
 identity:
@@ -37,13 +37,12 @@ features:
   padctl:
     type: bool
     default: true
-    area:
-      points:
-        '8': 924.84
-        '16': 1723.12
-        '32': 2908.08
-        '64': 5804.4
-      per: pins
+  lock:
+    type: bool
+    default: false
+test:
+  unused:
+  - lock_key_key
 emit:
 - kind: bsv
   package: Pinmux
@@ -66,104 +65,3 @@ emit:
 deps:
   hwcore: ^0.1
   amba: ^0.1
-area:
-  base:
-    points:
-      '8': 560.0
-      '16': 1126.16
-      '32': 2261.84
-      '64': 4043.76
-    per: pins
-  margin: 0.008
-  model: points-additive
-  error:
-    bound: 0.048
-    sign: over
-    note: parameter curves stored as measured points, features added on top, 
-      then lifted by 0.008 so that no untested combination predicts under; the 
-      worst came in 0.30 percent under before the lift
-  measured:
-  - at:
-      pins: 8
-      padctl: false
-      funcs: 4
-    um2: 560.0
-  - at:
-      pins: 16
-      padctl: false
-      funcs: 4
-    um2: 1126.16
-  - at:
-      pins: 32
-      padctl: false
-      funcs: 4
-    um2: 2261.84
-  - at:
-      pins: 64
-      padctl: false
-      funcs: 4
-    um2: 4043.76
-  - at:
-      pins: 8
-      padctl: true
-      funcs: 4
-    um2: 1484.84
-  - at:
-      pins: 16
-      padctl: true
-      funcs: 4
-    um2: 2849.28
-  - at:
-      pins: 32
-      padctl: true
-      funcs: 4
-    um2: 5169.92
-  - at:
-      pins: 64
-      padctl: true
-      funcs: 4
-    um2: 9848.16
-  - at:
-      pins: 32
-      funcs: 2
-      padctl: true
-    um2: 4789.68
-  - at:
-      pins: 32
-      funcs: 8
-      padctl: true
-    um2: 6093.64
-  - at:
-      pins: 32
-      funcs: 16
-      padctl: true
-    um2: 7462.56
-  - at:
-      pins: 32
-      funcs: 2
-      padctl: false
-    um2: 1783.32
-  - at:
-      pins: 32
-      funcs: 8
-      padctl: false
-    um2: 2981.72
-  - at:
-      pins: 32
-      funcs: 16
-      padctl: false
-    um2: 4648.56
-  corner:
-    tool: ecc
-    pdk: ics55
-    freq_mhz: 100
-    measured: '2026-09-15'
-    toolchain: bsc 2026.01 · yosys 0.68+195 · ecc 0.1.0a11
-    gen_digest: sha256:c432fe324725319c
-  params:
-    funcs:
-      points:
-        '2': -478.52
-        '4': 0.0
-        '8': 719.88
-        '16': 2386.72

@@ -22,6 +22,7 @@ k = cfg.get("knobs", {})
 pins = int(k.get("pins", 32))
 funcs = int(k.get("funcs", 4))
 padctl = bool(k.get("padctl", True))
+lock = bool(k.get("lock", False))
 NL_IE = ", and the input enable follows its bit"
 
 # 拿第 3 针做焊盘控制的样本，针数不够就退到第 0 针
@@ -147,17 +148,117 @@ oor_rules = (f'''
       wrong = True;
     end
     if (wrong) bad <= True;
-    ph <= Done;
+    ph <= IdArch;
   endrule
 ''' if oor is not None else '''
   rule oor (ph == Oor);
-    ph <= Done;                  // 路数已经占满四位，没有超范围的号码
+    ph <= IdArch;                  // 路数已经占满四位，没有超范围的号码
   endrule
 
   rule oorChk (ph == OorChk);
-    ph <= Done;
+    ph <= IdArch;
   endrule
 ''')
+
+lock_rules = '''
+  rule lockSet (ph == LockSet);
+    let rsp <- d.regs.access(RegReq { addr: 12'h800, write: True,
+                                       wdata: 32'h5049_4E4C, wstrb: 4'hF });
+    if (rsp.err) begin
+      $display("FAIL lockSet returned err");
+      bad <= True;
+    end
+    ph <= LockSts1;
+  endrule
+
+  rule lockSts1 (ph == LockSts1);
+    let rsp <- d.regs.access(RegReq { addr: 12'h804, write: False, wdata: 0, wstrb: 4'hF });
+    if (rsp.rdata[1:0] != 2'b01) begin
+      $display("FAIL lock_sts=%02b after lock, want 01", rsp.rdata[1:0]);
+      bad <= True;
+    end
+    ph <= LockWrBlocked;
+  endrule
+
+  rule lockWrBlocked (ph == LockWrBlocked);
+    let rsp <- d.regs.access(RegReq { addr: 12'h000, write: True, wdata: 0, wstrb: 4'hF });
+    if (!rsp.err) begin
+      $display("FAIL locked write to sel[0] did not return err");
+      bad <= True;
+    end
+    ph <= LockRdBlocked;
+  endrule
+
+  rule lockRdBlocked (ph == LockRdBlocked);
+    let rsp <- d.regs.access(RegReq { addr: 12'h000, write: False, wdata: 0, wstrb: 4'hF });
+    if (rsp.rdata != 1) begin
+      $display("FAIL locked write modified sel[0] to %0d, want 1", rsp.rdata);
+      bad <= True;
+    end
+    ph <= UnlockSet;
+  endrule
+
+  rule unlockSet (ph == UnlockSet);
+    let rsp <- d.regs.access(RegReq { addr: 12'h800, write: True,
+                                       wdata: 32'h5049_4E55, wstrb: 4'hF });
+    if (rsp.err) begin
+      $display("FAIL unlockSet returned err");
+      bad <= True;
+    end
+    ph <= UnlockWrOk;
+  endrule
+
+  rule unlockWrOk (ph == UnlockWrOk);
+    let rsp <- d.regs.access(RegReq { addr: 12'h000, write: True, wdata: 0, wstrb: 4'hF });
+    if (rsp.err) begin
+      $display("FAIL unlocked write to sel[0] returned err");
+      bad <= True;
+    end
+    ph <= UnlockRdOk;
+  endrule
+
+  rule unlockRdOk (ph == UnlockRdOk);
+    let rsp <- d.regs.access(RegReq { addr: 12'h000, write: False, wdata: 0, wstrb: 4'hF });
+    if (rsp.rdata != 0) begin
+      $display("FAIL unlocked write did not update sel[0], got %0d", rsp.rdata);
+      bad <= True;
+    end
+    ph <= PermLockSet;
+  endrule
+
+  rule permLockSet (ph == PermLockSet);
+    let rsp <- d.regs.access(RegReq { addr: 12'h800, write: True,
+                                       wdata: 32'h5049_4E50, wstrb: 4'hF });
+    if (rsp.err) begin
+      $display("FAIL permLockSet returned err");
+      bad <= True;
+    end
+    ph <= PermUnlockTry;
+  endrule
+
+  rule permUnlockTry (ph == PermUnlockTry);
+    let rsp <- d.regs.access(RegReq { addr: 12'h800, write: True,
+                                       wdata: 32'h5049_4E55, wstrb: 4'hF });
+    if (!rsp.err) begin
+      $display("FAIL unlock succeeded after permanent lock");
+      bad <= True;
+    end
+    ph <= PermWrTry;
+  endrule
+
+  rule permWrTry (ph == PermWrTry);
+    let rsp <- d.regs.access(RegReq { addr: 12'h000, write: True, wdata: 1, wstrb: 4'hF });
+    if (!rsp.err) begin
+      $display("FAIL write succeeded after permanent lock");
+      bad <= True;
+    end
+    ph <= Done;
+  endrule
+''' if lock else '''
+  rule lockSet (ph == LockSet);
+    ph <= Done;
+  endrule
+'''
 
 txt = f'''package Pinmux{label}Tb;
 
@@ -173,13 +274,18 @@ Integer nf = {funcs};
 
 typedef enum {{ Setup, Drive, Settle, MuxCheck, PadWrite, PadSettle, PadCheck,
                PuPdA, PuPdW, PuPdB, PuPdC, PuPdW2, PuPdD,
-               Resel, ReselChk, Oor, OorChk, Done }}
+               Resel, ReselChk, Oor, OorChk,
+               IdArch, IdCap, IdVer,
+               LockSet, LockSts1, LockWrBlocked, LockRdBlocked,
+               UnlockSet, UnlockWrOk, UnlockRdOk,
+               PermLockSet, PermUnlockTry, PermWrTry,
+               Done }}
   Phase deriving (Bits, Eq);
 
 (* synthesize *)
 module mkPinmux{label}Tb(Empty);
   PinmuxIfc#(12, 32, {pins}, {funcs}) d <- mkPinmux(
-      PinmuxCfg {{ padctl: {"True" if padctl else "False"} }});
+      PinmuxCfg {{ padctl: {"True" if padctl else "False"}, lock: {"True" if lock else "False"} }});
 
   Reg#(Phase)    ph  <- mkReg(Setup);
   Reg#(Bit#(16)) s   <- mkReg(0);
@@ -331,6 +437,37 @@ module mkPinmux{label}Tb(Empty);
     t  <= 0;
   endrule
 {oor_rules}
+  rule idArch (ph == IdArch);
+    let rsp <- d.regs.access(RegReq {{ addr: 12'hFF4, write: False, wdata: 0, wstrb: 4'hF }});
+    if (rsp.rdata != 32'h0600_0003) begin
+      $display("FAIL arch_id=%08h, want 06000003", rsp.rdata);
+      bad <= True;
+    end
+    ph <= IdCap;
+  endrule
+
+  rule idCap (ph == IdCap);
+    let rsp <- d.regs.access(RegReq {{ addr: 12'hFF8, write: False, wdata: 0, wstrb: 4'hF }});
+    Bit#(8) p8 = fromInteger(np);
+    Bit#(8) f8 = fromInteger(nf);
+    Bit#(32) wantCap = {{ p8, f8, 14'h0,
+                          1'b{"1" if lock else "0"}, 1'b{"1" if padctl else "0"} }};
+    if (rsp.rdata != wantCap) begin
+      $display("FAIL cap=%08h, want %08h", rsp.rdata, wantCap);
+      bad <= True;
+    end
+    ph <= IdVer;
+  endrule
+
+  rule idVer (ph == IdVer);
+    let rsp <- d.regs.access(RegReq {{ addr: 12'hFFC, write: False, wdata: 0, wstrb: 4'hF }});
+    if (rsp.rdata != 32'h0001_0000) begin
+      $display("FAIL version=%08h, want 00010000", rsp.rdata);
+      bad <= True;
+    end
+    ph <= {"LockSet" if lock else "Done"};
+  endrule
+{lock_rules}
   rule fin (ph == Done);
     if (bad) $display("FAILED");
     else $display("PASS pinmux: {verdict}");
